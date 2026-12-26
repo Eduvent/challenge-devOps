@@ -159,3 +159,42 @@ No es obligatorio, pero **se valorará mucho** y puede marcar la diferencia en l
 Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 
 ¡Muchos éxitos! 🚀
+
+## Mi solución
+
+### Entorno local con Docker Compose
+
+Desde la raíz del repositorio, con Docker Compose v2 y el puerto 3000 libre, ejecuta
+
+```bash
+docker compose up --build --wait
+curl -i http://127.0.0.1:3000/health
+curl -i http://127.0.0.1:3000/ready
+curl -i -H 'Content-Type: application/json' \
+  -d '{"title":"Prueba local","description":"Reporte de ejemplo"}' \
+  http://127.0.0.1:3000/reports
+```
+
+Compose publica la API solo en `127.0.0.1:3000`. La API se conecta a `mongodb:27017` por la red interna de Compose. MongoDB queda sin puerto publicado en el host. Para detener y reanudar el entorno conservando los contenedores, usa `docker compose stop` y `docker compose start`.
+
+La imagen `reports-api:v1` usa Node 24 y ejecuta el proceso como el usuario `node`. El Dockerfile instala las dependencias de producción con `npm ci` antes de copiar `src/` para reutilizar esa capa cuando solo cambia el código. Compose inyecta la URI en tiempo de ejecución. El archivo `.env` queda fuera de la imagen.
+
+### Cómo comprobar la disponibilidad
+
+| Prueba local | Resultado observado |
+| --- | --- |
+| Inicio con MongoDB disponible | `/health` y `/ready` devolvieron 200. El POST devolvió 201. |
+| `docker compose stop mongodb` | `/health` mantuvo el 200. El ping de `/ready` falló con 503 en unos 2 segundos. |
+| `docker compose start mongodb` | `/ready` volvió a 200 sin reiniciar la API. |
+| `docker run --rm reports-api:v1` sin URI | El proceso terminó antes de escuchar con `Falta la variable de entorno MONGODB_URI`. |
+
+El control de salud de Compose consulta `/ready` para que `--wait` espere a que la API pueda acceder a la base. Para diagnosticar un fallo, revisa `docker compose ps` y `docker compose logs --tail 50 reports-api mongodb`.
+
+Para contrastar un reporte, reemplaza `ID` por el `id` del POST en ambos comandos.
+
+```bash
+docker compose exec reports-api cat /tmp/reports/ID.json
+docker compose exec mongodb mongosh reports --quiet --eval 'db.reports.findOne({id: "ID"})'
+```
+
+La API escribe el JSON en el contenedor y luego inserta el documento con su ubicación en MongoDB. Si se reemplaza el contenedor de la API, se pierde el archivo. Esta configuración sirve para pruebas locales.
