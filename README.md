@@ -210,3 +210,20 @@ kubectl --context kind-kambista -n reports-local get configmap reports-api -o ya
 ```
 
 El namespace `reports-local` agrupa los recursos del laboratorio. El ConfigMap define el ambiente local, el puerto 3000 de la API y una URI sin credenciales. El host `mongodb` corresponde al nombre del Service de MongoDB dentro del mismo namespace. Estos dos manifiestos solo preparan la configuración.
+
+### MongoDB en kind
+
+El StatefulSet ejecuta una instancia de MongoDB 8.0. Su Service interno sin IP virtual (`clusterIP: None`) permite resolver `mongodb` por DNS a la IP del pod listo. La sonda de disponibilidad comprueba que MongoDB responde a un ping antes de anunciarlo.
+
+```bash
+kubectl --context kind-kambista apply -f k8s/mongodb.yaml
+kubectl --context kind-kambista -n reports-local rollout status statefulset/mongodb --timeout=240s
+kubectl --context kind-kambista -n reports-local get pod,svc,pvc
+kubectl --context kind-kambista -n reports-local exec mongodb-0 -- mongosh mongodb://mongodb:27017/reports --quiet --eval 'db.runCommand({ping: 1})'
+```
+
+La plantilla de almacenamiento solicita 1 GiB a la clase predeterminada del clúster. El pod `mongodb-0` monta el volumen de la solicitud `data-mongodb-0` en `/data/db`. Si Kubernetes reemplaza el pod, vuelve a usar esa solicitud. Si el PVC aparece como `Pending`, revisa los eventos del pod y del PVC. Con `WaitForFirstConsumer` el aprovisionamiento espera a que se elija un nodo para el pod.
+
+Para verificar la persistencia guardé un documento temporal, eliminé únicamente el pod y esperé a que el reemplazo estuviera listo. Cambió el UID del pod, se conservaron el UID del PVC y el nombre del volumen, y recuperé el mismo documento a través de `mongodb:27017`. Después eliminé la colección de prueba.
+
+El laboratorio usa una sola instancia sin autenticación. Durante su reemplazo hay una interrupción. El almacenamiento es local al nodo de kind y se pierde al eliminar el clúster. Solo cubre los datos de MongoDB. Los archivos JSON de la API se almacenan aparte.
