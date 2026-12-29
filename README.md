@@ -223,6 +223,14 @@ En `#deployments`, Reports CI avisó del [fallo controlado de QA #12](https://gi
 
 ### QA manual en un runner self-hosted
 
+La [ejecución #1](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800) del commit [`9239ff6`](https://github.com/Eduvent/challenge-devOps/commit/9239ff659c312edd7161a87f8440f5c1b7f3ef24) terminó en **3 min 47 s** en una VM temporal de Compute Engine. En [Set up job](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800/job/162270119824) aparece el runner `reports-52455056800`. Los [metadatos públicos del job](https://api.github.com/repos/Eduvent/challenge-devOps/actions/jobs/162270119824) permiten comprobar el mismo nombre, la etiqueta `self-hosted` y el resultado `success`.
+
+![GitHub Actions muestra el runner reports-52455056800 en la VM reports-runner y las etapas de QA completadas](docs/self-hosted.jpg)
+
+La API respondió 200 en `/health` y `/ready`, y 201 en `POST /reports`. El job eliminó el clúster kind al terminar. Tras el desregistro automático del runner, retiré la VM, el disco y la red temporal.
+
+#### Repetir la prueba en una VM nueva
+
 El [workflow de QA](.github/workflows/self-hosted.yml) ejecuta lint, tests, build local, render con Skaffold, despliegue en kind y pruebas de API, Ingress, HPA y PDB. Usa `contents: read`. La imagen queda en la VM para evitar colisiones con las versiones de GHCR. El pipeline de push mantiene sus runners de GitHub y sus avisos de Slack.
 
 1. Revisa el commit de `main` y los workflows del fork. Solo el propietario de `Eduvent/challenge-devOps` puede iniciar este job desde `main`. En otro fork adapta la condición del repositorio.
