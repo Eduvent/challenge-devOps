@@ -198,3 +198,15 @@ docker compose exec mongodb mongosh reports --quiet --eval 'db.reports.findOne({
 ```
 
 La API escribe el JSON en el contenedor y luego inserta el documento con su ubicación en MongoDB. Si se reemplaza el contenedor de la API, se pierde el archivo. Esta configuración sirve para pruebas locales.
+
+### Configuración local de Kubernetes
+
+Con Docker en ejecución, crea el clúster una sola vez con `kind create cluster --name kambista --wait 120s`. Desde la raíz del repositorio, aplica primero el Namespace y después el ConfigMap que pertenece a él.
+
+```bash
+kubectl --context kind-kambista apply -f k8s/namespace.yaml
+kubectl --context kind-kambista apply -f k8s/configmap.yaml
+kubectl --context kind-kambista -n reports-local get configmap reports-api -o yaml
+```
+
+El namespace `reports-local` agrupa los recursos del laboratorio. El ConfigMap define el ambiente local, el puerto 3000 de la API y una URI sin credenciales. El host `mongodb` corresponde al nombre del Service de MongoDB dentro del mismo namespace. Estos dos manifiestos solo preparan la configuración.
