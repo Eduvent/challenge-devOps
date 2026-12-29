@@ -162,6 +162,64 @@ Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 
 ## Mi solución
 
+### Del commit al despliegue
+
+La API original se conserva. [El workflow de entrada](.github/workflows/pipeline.yml) selecciona el ambiente y llama al [workflow reutilizable](.github/workflows/deploy.yml) con `service_name`, `environment` y una versión opcional. El destino es un clúster kind nuevo por ejecución, incluso para producción simulada. Al terminar se elimina el clúster. La imagen queda en GHCR y los manifiestos se guardan siete días en [Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml).
+
+| Evento | Ambiente | Imagen |
+| --- | --- | --- |
+| Push a `feature/**` o `fix/**` | QA | Nueva |
+| Push a `main` | Producción simulada | Nueva |
+| Run workflow desde `main` | QA o producción simulada | Nueva si se deja la versión vacía, existente si se indica una etiqueta |
+
+1. El job de validación rechaza ambientes distintos de `qa` y `production`, etiquetas inválidas y producción fuera de `main`. Ejecuta Node 24, `npm ci`, lint, pruebas y ShellCheck.
+2. El job de publicación prueba ambos renders y recibe permiso de escritura de paquetes. Usa `GITHUB_TOKEN` para publicar en `ghcr.io/<propietario>/reports-api:vN`. El número de ejecución del workflow de entrada es común a ambos ambientes. Fallos y reversiones pueden dejar huecos. Si una versión ya existe en un reintento, se comprueba el SHA de la imagen antes de reutilizarla. El resumen registra el commit y el digest. Para un 403, revisar los permisos de Actions y el acceso del repositorio al paquete.
+3. Se carga la imagen local del runner en kind. [render.sh](scripts/render.sh) adapta los nombres y el ambiente del laboratorio, y pasa a Skaffold el mapa de la imagen ya construida. Se crea el namespace y se valida el YAML resultante con `kubectl apply --dry-run=server --validate=strict` antes de aplicar ese mismo archivo. Los manifiestos de troubleshooting permanecen separados.
+4. [deploy.sh](scripts/deploy.sh) espera los rollouts y comprueba la imagen. [smoke.sh](scripts/smoke.sh) crea un cliente temporal, valida las tres rutas, el identificador, la ubicación y el ambiente del reporte, y comprueba el aislamiento de MongoDB. Cada prueba exitosa crea un reporte. [ingress.sh](scripts/ingress.sh) prueba el host válido y uno desconocido. Si una etapa falla, se recogen diagnósticos antes de eliminar el clúster.
+
+### Reproducir QA y producción simulada
+
+Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
+
+```bash
+export CLUSTER=reports-ci
+kind create cluster --name "$CLUSTER" --wait 150s
+docker build -t reports-api:v1 .
+scripts/test-render.sh
+scripts/metrics.sh
+scripts/deploy.sh qa reports-api reports-api:v1
+scripts/smoke.sh qa
+scripts/ingress.sh qa
+kubectl -n reports-qa get pods,hpa,pdb,networkpolicy,ingress
+```
+
+Para el otro ambiente, repite los últimos cuatro comandos con `production` y el namespace `reports-production`. Para inspeccionar un fallo, ejecuta `scripts/diagnose.sh qa`. Si el HPA muestra métricas desconocidas al arrancar, revisa `kubectl top nodes`, `kubectl top pods -n reports-qa` y `kubectl describe hpa -n reports-qa`. Al terminar, `kind delete cluster --name reports-ci` elimina el laboratorio y sus datos locales.
+
+### Rollback
+
+En Actions, abre **Reports pipeline → Run workflow**, elige `main`, el ambiente y una etiqueta existente del paquete, por ejemplo `v1`. Se descarga la imagen sin reconstruirla y se usan los manifiestos de la referencia seleccionada. Se verifica en un kind nuevo. Para recuperar también la configuración hay que restaurar su revisión en Git. Ninguna de estas operaciones restaura documentos eliminados.
+
+En el clúster local de QA, después de desplegar `v1`, probé una segunda imagen con una etiqueta de revisión diferente y recuperé la anterior en el mismo Deployment.
+
+```bash
+docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t reports-api:v2 .
+scripts/deploy.sh qa reports-api reports-api:v2
+scripts/smoke.sh qa
+kubectl -n reports-qa rollout history deployment/reports-api
+kubectl -n reports-qa rollout undo deployment/reports-api
+kubectl -n reports-qa rollout status deployment/reports-api --timeout=180s
+kubectl -n reports-qa get deploy reports-api -o jsonpath='{.spec.template.spec.containers[0].image}'
+scripts/smoke.sh qa
+```
+
+### Disponibilidad, acceso y límites del laboratorio
+
+- **Arranque.** Al iniciar todo a la vez, la API devolvió 503 y registró `Topology is closed` después de fallar su primera conexión. Un init container usa el driver de la propia imagen para esperar un ping de MongoDB. La sonda de arranque cubre fallos posteriores durante el inicio.
+- **Escalado.** El HPA mantiene entre 2 y 5 pods con objetivo del 70 % de la CPU solicitada. Skaffold recibe la plantilla sin `replicas` para conservar el escalado. El script fija dos réplicas solo al crear el Deployment. Metrics Server se instala en kind con una excepción de validación TLS para el kubelet de laboratorio. Fuera de kind usaría certificados confiables.
+- **Prueba de carga.** Ejecuta `scripts/load.sh` en QA y observa `kubectl -n reports-qa get hpa,pdb -w` desde otra terminal. Con seis clientes durante 75 segundos sobre `/health`, el HPA subió de dos a cinco réplicas y volvió a dos después de retirar la carga. La prueba mide el endpoint de vida, sin escrituras. El PDB mantuvo como mínimo una réplica ante desalojos voluntarios y permitió un desalojo con dos réplicas saludables. No cubre la caída del único nodo.
+- **Red.** La NetworkPolicy permite entrar a MongoDB por TCP 27017 solo desde pods del mismo namespace con la etiqueta de la API. Requiere un CNI que aplique políticas. Las etiquetas no sustituyen la autenticación de MongoDB. Traefik observa solo su namespace de laboratorio y procesa el Ingress sin clase. El test usa un túnel temporal a localhost en el puerto 18088, sin publicar la API en Internet.
+- **Contenedores.** La API y MongoDB se ejecutan sin root ni capacidades de Linux, sin tokens de Kubernetes y con seccomp del runtime. La raíz de la API es de solo lectura. Un volumen temporal en `/tmp` permite guardar reportes hasta reemplazar el pod. MongoDB conserva su PVC. Cada ambiente sigue usando una única instancia de base de datos.
+
 ### Entorno local con Docker Compose
 
 Desde la raíz del repositorio, con Docker Compose v2 y el puerto 3000 libre, ejecuta
