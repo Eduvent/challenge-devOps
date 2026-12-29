@@ -207,6 +207,16 @@ La API original se conserva. [El workflow de entrada](.github/workflows/pipeline
 3. Se carga la imagen local del runner en kind. [render.sh](scripts/render.sh) adapta los nombres y el ambiente del laboratorio, y pasa a Skaffold el mapa de la imagen ya construida. Se crea el namespace y se valida el YAML resultante con `kubectl apply --dry-run=server --validate=strict` antes de aplicar ese mismo archivo. Los manifiestos de troubleshooting permanecen separados.
 4. [deploy.sh](scripts/deploy.sh) espera los rollouts y comprueba la imagen. [smoke.sh](scripts/smoke.sh) crea un cliente temporal, valida las tres rutas, el identificador, la ubicación y el ambiente del reporte, y comprueba el aislamiento de MongoDB. Cada prueba exitosa crea un reporte. [ingress.sh](scripts/ingress.sh) prueba el host válido y uno desconocido. Si una etapa falla, se recogen diagnósticos antes de eliminar el clúster.
 
+### Avisos opcionales de despliegue en Slack
+
+El job `notify` espera a `check` y `release`. Si falla la validación y se omite el despliegue, informa del fallo de validación. En los demás casos usa el resultado de `release`. El aviso incluye servicio, ambiente, versión solicitada, resultado y enlace a Actions. Las cancelaciones quedan fuera. Las alertas locales de Prometheus se consultan por separado.
+
+1. Crea una aplicación en [Slack](https://api.slack.com/apps) dentro de un workspace de pruebas. Habilita [Incoming Webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), elige **Add New Webhook to Workspace** y autoriza el canal de destino.
+2. En tu fork, abre **Settings → Secrets and variables → Actions → New repository secret**. Guarda la URL como `SLACK_WEBHOOK_URL`. Evita incluirla en archivos, capturas o logs.
+3. En un canal de pruebas autorizado, ejecuta **Reports pipeline** desde una revisión que incluya esta integración. Selecciona QA y una versión publicada para comprobar el éxito. Para probar la ruta de error, usa `v0` en una ejecución manual de QA. La validación la rechaza antes de publicar una imagen y esa ejecución quedará marcada como fallida.
+
+Si falta el secreto, el script omite el envío. Si Slack falla, el job genera una advertencia y conserva el resultado del despliegue. El secreto solo se entrega al paso de notificación. Para probar el formato, los errores y la ausencia de secreto sin enviar mensajes, ejecuta `node --test test/notify-slack.test.js`.
+
 ### Reproducir QA y producción simulada
 
 Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
