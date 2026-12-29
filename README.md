@@ -292,3 +292,31 @@ curl -i -H 'Content-Type: application/json' -d '{"title":"Prueba Service","descr
 ```
 
 Desde el pod cliente obtuve 200, 200 y 201 en esas tres rutas. Localicé el ID del reporte con `kubectl --context kind-kambista -n reports-local logs -l app=reports-api --prefix --tail=50`. El JSON de la réplica que atendió la petición coincidió con los datos del reporte. La respuesta y el documento de MongoDB incluían además `location`. Si se reemplaza esa réplica, la ruta local puede dejar de existir aunque el documento siga en MongoDB.
+
+### Diagnóstico de broken-deployment
+
+Reproduje el incidente en el namespace `devops-test` de `kind-kambista` con los manifiestos originales de `origin/broken-deployment` (commit `15ea175`). La carpeta `broken-deployment/` contiene las correcciones del ejercicio. El despliegue normal usa `k8s/` en `reports-local`.
+
+#### 1. La imagen solicitada no estaba disponible
+
+**Síntoma.** MongoDB quedó listo. Los dos pods de la API mostraron `ErrImagePull` y después `ImagePullBackOff`, con cero reinicios.
+
+**Diagnóstico.** Comparé la imagen de cada pod con el inventario del nodo. Los eventos de `describe` mostraron un intento de descarga desde `docker.io/library/reports-api:v0` y el mensaje `pull access denied`.
+
+```bash
+kubectl --context kind-kambista -n devops-test get pods -o wide
+kubectl --context kind-kambista -n devops-test describe pods -l app=reports-api
+docker exec kambista-control-plane crictl images | grep reports-api
+```
+
+**Causa.** El Deployment pedía `reports-api:v0`. El nodo tenía la imagen local `reports-api:v1` y no pudo obtener la etiqueta solicitada del registro.
+
+**Corrección.** Cambié la etiqueta en `broken-deployment/deployment.yaml` a `v1`. Si se recrea el clúster, hay que construir y cargar la imagen como se indica en la sección de despliegue de la API.
+
+```bash
+kubectl --context kind-kambista apply -f broken-deployment/deployment.yaml
+kubectl --context kind-kambista -n devops-test get rs
+kubectl --context kind-kambista -n devops-test get events --sort-by=.metadata.creationTimestamp
+```
+
+**Comprobación.** El pod nuevo encontró `v1` en el nodo y registró los eventos `Created` y `Started`. Luego entró en `CrashLoopBackOff`. Los pods anteriores seguían solicitando `v0` durante la actualización. Para diagnosticar el siguiente fallo revisé los logs del pod nuevo.
