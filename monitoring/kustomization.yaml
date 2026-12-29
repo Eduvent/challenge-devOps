@@ -5,3 +5,5 @@ resources: [namespace.yaml, deployment.yaml]
 configMapGenerator:
   - name: probes
     files: [prometheus.yml, blackbox.yml, rules.yml]
+  - name: dashboard
+    files: [datasource.yaml, provider.yaml, reports.json]
