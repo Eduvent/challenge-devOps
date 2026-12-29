@@ -320,3 +320,28 @@ kubectl --context kind-kambista -n devops-test get events --sort-by=.metadata.cr
 ```
 
 **Comprobación.** El pod nuevo encontró `v1` en el nodo y registró los eventos `Created` y `Started`. Luego entró en `CrashLoopBackOff`. Los pods anteriores seguían solicitando `v0` durante la actualización. Para diagnosticar el siguiente fallo revisé los logs del pod nuevo.
+
+#### 2. La API terminaba al cargar la configuración
+
+**Síntoma.** La réplica con `reports-api:v1` terminaba con código 1 y entraba en `CrashLoopBackOff`. El log de la ejecución anterior mostraba `Falta la variable de entorno MONGODB_URI` en `src/config.js:6`.
+
+**Diagnóstico.** Durante la actualización coexistían varias revisiones. Identifica la réplica de `v1` que se reinicia y sustituye `POD_V1` por su nombre. Si no hay logs anteriores, consulta los actuales sin `--previous`.
+
+```bash
+kubectl --context kind-kambista -n devops-test get pods -o wide -L pod-template-hash
+kubectl --context kind-kambista -n devops-test logs POD_V1 --previous
+kubectl --context kind-kambista -n devops-test get deployment reports-api -o jsonpath='{.spec.template.spec.containers[0].envFrom}'
+kubectl --context kind-kambista -n devops-test get configmap reports-api -o yaml
+```
+
+**Causa.** El Deployment importa las claves del ConfigMap mediante `envFrom`. El manifiesto definía `MONGO_URL`, pero `loadConfig` exige `MONGODB_URI` antes de iniciar el servidor.
+
+**Corrección.** Renombré la clave en `broken-deployment/configmap.yaml` conservando la URI. Renovar los pods asegura que el proceso arranque con las variables actualizadas.
+
+```bash
+kubectl --context kind-kambista apply -f broken-deployment/configmap.yaml
+kubectl --context kind-kambista -n devops-test rollout restart deployment/reports-api
+kubectl --context kind-kambista -n devops-test get pods
+```
+
+**Comprobación.** El nuevo pod escuchó en el puerto 3000 en QA, sin reinicios. Desde el propio pod, `/health` y `/ready` devolvieron 200. El pod seguía en `0/1` y los eventos mostraban un 404 en la sonda de disponibilidad.
