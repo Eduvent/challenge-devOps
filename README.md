@@ -217,6 +217,10 @@ El job `notify` espera a `check` y `release`. Si falla la validación y se omite
 
 Si falta el secreto, el script omite el envío. Si Slack falla, el job genera una advertencia y conserva el resultado del despliegue. El secreto solo se entrega al paso de notificación. Para probar el formato, los errores y la ausencia de secreto sin enviar mensajes, ejecuta `node --test test/notify-slack.test.js`.
 
+En `#deployments`, Reports CI avisó del [fallo controlado de QA #12](https://github.com/Eduvent/challenge-devOps/actions/runs/52452928742) al rechazar `v0` antes del despliegue. También confirmó [QA #11](https://github.com/Eduvent/challenge-devOps/actions/runs/52452915574) y [producción simulada #13](https://github.com/Eduvent/challenge-devOps/actions/runs/52453364727). Los avisos aparecen en orden de finalización.
+
+![Reports CI en Slack con un rechazo de versión y dos despliegues correctos](docs/slack.jpg)
+
 ### Reproducir QA y producción simulada
 
 Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
