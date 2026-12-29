@@ -227,3 +227,21 @@ La plantilla de almacenamiento solicita 1 GiB a la clase predeterminada del clú
 Para verificar la persistencia guardé un documento temporal, eliminé únicamente el pod y esperé a que el reemplazo estuviera listo. Cambió el UID del pod, se conservaron el UID del PVC y el nombre del volumen, y recuperé el mismo documento a través de `mongodb:27017`. Después eliminé la colección de prueba.
 
 El laboratorio usa una sola instancia sin autenticación. Durante su reemplazo hay una interrupción. El almacenamiento es local al nodo de kind y se pierde al eliminar el clúster. Solo cubre los datos de MongoDB. Los archivos JSON de la API se almacenan aparte.
+
+### Desplegar la API en kind
+
+Con MongoDB listo y el ConfigMap aplicado, construye la imagen y cárgala en el nodo de kind. El Deployment usa `IfNotPresent` para aprovechar la copia local. Si cambias el código, usa otra versión y actualiza la referencia del manifiesto.
+
+```bash
+docker build -t reports-api:v1 .
+kind load docker-image reports-api:v1 --name kambista
+kubectl --context kind-kambista apply -f k8s/api-deployment.yaml
+kubectl --context kind-kambista -n reports-local rollout status deployment/reports-api --timeout=150s
+kubectl --context kind-kambista -n reports-local get deployment,rs,pods
+```
+
+Al arrancar, la API dispone de unos dos minutos para responder en `/ready` antes de que Kubernetes reinicie el contenedor. Después, la disponibilidad depende de `/ready` y la comprobación de vida usa `/health`. Así, una caída de MongoDB puede dejar la API fuera del tráfico sin provocar reinicios por la dependencia. El timeout de la sonda (3 s) supera el tiempo de selección de servidor de MongoDB (2 s).
+
+El Deployment pide dos réplicas. Durante una actualización puede crear una adicional y espera cinco segundos de disponibilidad continua antes de retirar una anterior. El gancho `preStop` da cinco segundos para propagar la retirada del pod antes de que Node reciba SIGTERM y cierre el servidor. Ambas réplicas dependen del mismo nodo de kind.
+
+Probé el reemplazo con `kubectl --context kind-kambista -n reports-local rollout restart deployment/reports-api`. El ReplicaSet anterior bajó a cero y el nuevo terminó con dos pods. Observé dos réplicas disponibles en cada muestra. Antes y después del reinicio, ambas rutas devolvieron HTTP 200 dentro de cada pod. Esta prueba no mide peticiones en tránsito.
