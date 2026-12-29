@@ -14,4 +14,9 @@ sed '/- --cert-dir=\/tmp/a\
 ' "$file" | kubectl --context "$context" apply -f -
 "${k[@]}" rollout status deployment/metrics-server --timeout=180s
 "${k[@]}" wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=90s
-"${k[@]}" top nodes
+for _ in {1..15}; do
+  if "${k[@]}" top nodes; then exit 0; fi
+  sleep 2
+done
+echo "El nodo aún no publica métricas" >&2
+exit 1

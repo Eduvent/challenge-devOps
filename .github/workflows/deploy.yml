@@ -56,6 +56,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned tools
         run: scripts/install-ci.sh
+      - name: Test invalid inputs and both environment renders
+        run: scripts/test-render.sh
       - name: Publish or pull image
         env:
           GH_TOKEN: ${{ github.token }}
