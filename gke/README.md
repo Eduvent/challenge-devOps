@@ -4,7 +4,7 @@ Este laboratorio usa un proyecto de prueba dedicado con facturación habilitada.
 
 ## Preparar un proyecto vacío
 
-Define PROJECT_ID con el identificador de tu proyecto dedicado. Mantén la misma terminal durante la prueba. El kubeconfig temporal separa GKE de los contextos locales.
+Define PROJECT_ID con el identificador de tu proyecto dedicado. Usa una terminal exclusiva para la prueba. Al terminar ciérrala para volver a usar tu proyecto y kubeconfig habituales desde la terminal anterior. El kubeconfig temporal separa GKE de los contextos locales.
 
 ```bash
 P=${PROJECT_ID:?Define PROJECT_ID}
@@ -38,6 +38,8 @@ gcloud storage buckets add-iam-policy-binding "gs://$B" --role=roles/storage.obj
 scripts/deploy-gke.sh "$P" "$R" "$B" v1
 scripts/verify-gke.sh "$P" "$R" "$B"
 ```
+
+Si solo cambias el bucket, actualiza los permisos de la identidad en el nuevo destino. Después de aplicar el ConfigMap con `deploy-gke.sh`, ejecuta `kubectl -n reports-gke rollout restart deployment/reports-api` y espera con `kubectl -n reports-gke rollout status deployment/reports-api --timeout=600s` antes de verificar. Con el mismo digest, un cambio de ConfigMap por sí solo no actualiza la variable de entorno de los pods en ejecución.
 
 Las versiones del repositorio privado son independientes de GHCR. Usa una etiqueta nueva al cambiar la imagen. El script resuelve su digest y Kustomize lo fija tanto en la API como en su initContainer. Los manifiestos temporales quedan en .artifacts/. Se reutilizan los recursos locales con dos réplicas fijas, PDB, NetworkPolicy y PVC. Se omiten el Ingress y las pruebas de carga para mantener la API interna.
 

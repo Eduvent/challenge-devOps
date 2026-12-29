@@ -1,5 +1,7 @@
 # Kambista DevOps Challenge
 
+[Mi solución](#mi-solución) · [Evidencias](#guía-de-revisión) · [Arranque local](#entorno-local-con-docker-compose) · [Troubleshooting](#diagnóstico-de-broken-deployment)
+
 👋 Somos **Kambista** y estamos en la búsqueda de un nuevo miembro para nuestro equipo de tech que nos ayude a seguir ofreciendo la mejor experiencia de cambio. Para esto hemos preparado un reto técnico que consiste en **contenerizar, desplegar y diagnosticar** una API.
 
 Te entregamos la API ya programada: no tienes que modificar su código.
@@ -162,141 +164,47 @@ Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 
 ## Mi solución
 
-### Evidencia del despliegue en Google Cloud
+La API original arranca con dos réplicas y usa MongoDB dentro de Kubernetes. GitHub Actions publica la imagen en GHCR y crea un clúster kind para cada despliegue. **QA y producción son simulaciones**. Al terminar se elimina el clúster y queda la imagen versionada para reproducir el despliegue o hacer rollback.
 
-Probé la API en GKE Autopilot en `us-central1` con una imagen privada de Artifact Registry. Las dos réplicas y MongoDB quedaron listas con cero reinicios. El volumen de MongoDB se vinculó a un disco de 1 GiB.
+### Arquitectura del pipeline
 
-`POST /reports` respondió **201**. [La prueba](scripts/verify-gke.sh) comparó la respuesta completa con el documento de MongoDB y comprobó que el JSON de Cloud Storage coincidía al excluir `location`, que se añade después de guardar el archivo.
-
-![GKE con tres pods listos, PVC vinculado, digest de la imagen v1 y metadatos del objeto JSON](gke/evidence.svg)
-
-*Salida de gcloud y kubectl antes de retirar el clúster. Se omitieron las columnas de red y los identificadores de infraestructura.*
-
-#### Capturas de la consola de Google Cloud
-
-**Artifact Registry.** La versión `v1` de `reports-api` muestra el prefijo `bc3c5dc8fbd3` del digest utilizado en GKE. El registro privado y GHCR tienen versiones independientes.
-
-![Artifact Registry muestra reports-api con etiqueta v1 y digest bc3c5dc8fbd3](gke/artifact-registry.jpg)
-
-**Cloud Storage.** El reporte `ff44889c-3ded-499d-adb8-c9da8ecc6893.json` ocupa 142 bytes. La consola abrevia el nombre y muestra la hora de Lima, equivalente a las 04:26:31 UTC del 29 de diciembre.
-
-![Cloud Storage muestra el objeto JSON de 142 bytes creado por la API](gke/cloud-storage.jpg)
-
-[Reproducir la prueba en GKE y retirar los recursos](gke/README.md). Este ensayo se ejecutó desde la CLI. Los despliegues automáticos en GitHub Actions siguen usando kind y GHCR.
-
-### Observabilidad con Prometheus y Grafana
-
-Blackbox Exporter consulta `/ready` a través del Service cada cinco segundos. Durante una prueba de aislamiento del cliente, `probe_success` cayó a 0 mientras `up` permaneció en 1. Prometheus siguió recibiendo métricas y activó la alerta `ReportsNotReady`. Al retirar el bloqueo, la sonda volvió a recibir HTTP 200 y la alerta se resolvió.
-
-![Dashboard de Grafana con fallo y recuperación de la sonda y tiempos de espera de tres segundos](monitoring/dashboard.png)
-
-[Reproducir el ensayo, consultar las métricas y verificar las alertas](monitoring/README.md). El laboratorio funciona en kind, separado del pipeline y de GKE.
-
-### Del commit al despliegue
-
-La API original se conserva. [El workflow de entrada](.github/workflows/pipeline.yml) selecciona el ambiente y llama al [workflow reutilizable](.github/workflows/deploy.yml) con `service_name`, `environment` y una versión opcional. El destino es un clúster kind nuevo por ejecución, incluso para producción simulada. Al terminar se elimina el clúster. La imagen queda en GHCR y los manifiestos se guardan siete días en [Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml).
-
-| Evento | Ambiente | Imagen |
-| --- | --- | --- |
-| Push a `feature/**` o `fix/**` | QA | Nueva |
-| Push a `main` | Producción simulada | Nueva |
-| Run workflow desde `main` | QA o producción simulada | Nueva si se deja la versión vacía, existente si se indica una etiqueta |
-
-1. El job de validación rechaza ambientes distintos de `qa` y `production`, etiquetas inválidas y producción fuera de `main`. Ejecuta Node 24, `npm ci`, lint, pruebas y ShellCheck.
-2. El job de publicación prueba ambos renders y recibe permiso de escritura de paquetes. Usa `GITHUB_TOKEN` para publicar en `ghcr.io/<propietario>/reports-api:vN`. El número de ejecución del workflow de entrada es común a ambos ambientes. Fallos y reversiones pueden dejar huecos. Si una versión ya existe en un reintento, se comprueba el SHA de la imagen antes de reutilizarla. El resumen registra el commit y el digest. Para un 403, revisar los permisos de Actions y el acceso del repositorio al paquete.
-3. Se carga la imagen local del runner en kind. [render.sh](scripts/render.sh) adapta los nombres y el ambiente del laboratorio, y pasa a Skaffold el mapa de la imagen ya construida. Se crea el namespace y se valida el YAML resultante con `kubectl apply --dry-run=server --validate=strict` antes de aplicar ese mismo archivo. Los manifiestos de troubleshooting permanecen separados.
-4. [deploy.sh](scripts/deploy.sh) espera los rollouts y comprueba la imagen. [smoke.sh](scripts/smoke.sh) crea un cliente temporal, valida las tres rutas, el identificador, la ubicación y el ambiente del reporte, y comprueba el aislamiento de MongoDB. Cada prueba exitosa crea un reporte. [ingress.sh](scripts/ingress.sh) prueba el host válido y uno desconocido. Si una etapa falla, se recogen diagnósticos antes de eliminar el clúster.
-
-### Avisos opcionales de despliegue en Slack
-
-El job `notify` espera a `check` y `release`. Si falla la validación y se omite el despliegue, informa del fallo de validación. En los demás casos usa el resultado de `release`. El aviso incluye servicio, ambiente, versión solicitada, resultado y enlace a Actions. Las cancelaciones quedan fuera. Las alertas locales de Prometheus se consultan por separado.
-
-1. Crea una aplicación en [Slack](https://api.slack.com/apps) dentro de un workspace de pruebas. Habilita [Incoming Webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), elige **Add New Webhook to Workspace** y autoriza el canal de destino.
-2. En tu fork, abre **Settings → Secrets and variables → Actions → New repository secret**. Guarda la URL como `SLACK_WEBHOOK_URL`. Evita incluirla en archivos, capturas o logs.
-3. En un canal de pruebas autorizado, ejecuta **Reports pipeline** desde una revisión que incluya esta integración. Selecciona QA y una versión publicada para comprobar el éxito. Para probar la ruta de error, usa `v0` en una ejecución manual de QA. La validación la rechaza antes de publicar una imagen y esa ejecución quedará marcada como fallida.
-
-Si falta el secreto, el script omite el envío. Si Slack falla, el job genera una advertencia y conserva el resultado del despliegue. El secreto solo se entrega al paso de notificación. Para probar el formato, los errores y la ausencia de secreto sin enviar mensajes, ejecuta `node --test test/notify-slack.test.js`.
-
-En `#deployments`, Reports CI avisó del [fallo controlado de QA #12](https://github.com/Eduvent/challenge-devOps/actions/runs/52452928742) al rechazar `v0` antes del despliegue. También confirmó [QA #11](https://github.com/Eduvent/challenge-devOps/actions/runs/52452915574) y [producción simulada #13](https://github.com/Eduvent/challenge-devOps/actions/runs/52453364727). Los avisos aparecen en orden de finalización.
-
-![Reports CI en Slack con un rechazo de versión y dos despliegues correctos](docs/slack.jpg)
-
-### QA manual en un runner self-hosted
-
-La [ejecución #1](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800) del commit [`9239ff6`](https://github.com/Eduvent/challenge-devOps/commit/9239ff659c312edd7161a87f8440f5c1b7f3ef24) terminó en **3 min 47 s** en una VM temporal de Compute Engine. En [Set up job](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800/job/162270119824) aparece el runner `reports-52455056800`. Los [metadatos públicos del job](https://api.github.com/repos/Eduvent/challenge-devOps/actions/jobs/162270119824) permiten comprobar el mismo nombre, la etiqueta `self-hosted` y el resultado `success`.
-
-![GitHub Actions muestra el runner reports-52455056800 en la VM reports-runner y las etapas de QA completadas](docs/self-hosted.jpg)
-
-La API respondió 200 en `/health` y `/ready`, y 201 en `POST /reports`. El job eliminó el clúster kind al terminar. Tras el desregistro automático del runner, retiré la VM, el disco y la red temporal.
-
-#### Repetir la prueba en una VM nueva
-
-El [workflow de QA](.github/workflows/self-hosted.yml) ejecuta lint, tests, build local, render con Skaffold, despliegue en kind y pruebas de API, Ingress, HPA y PDB. Usa `contents: read`. La imagen queda en la VM para evitar colisiones con las versiones de GHCR. El pipeline de push mantiene sus runners de GitHub y sus avisos de Slack.
-
-1. Revisa el commit de `main` y los workflows del fork. Solo el propietario de `Eduvent/challenge-devOps` puede iniciar este job desde `main`. En otro fork adapta la condición del repositorio.
-2. Prepara una VM Ubuntu 24.04 x64 nueva con Docker, sin cuenta de servicio ni acceso a redes de trabajo. Usa [prepare-runner.sh](scripts/prepare-runner.sh) como script de arranque con privilegios de root. Espera a ver `runner-ready`. El grupo Docker da control del host, por eso se descarta la VM completa.
-3. En Actions ejecuta **Reports QA on disposable runner** en `main`. Comprueba el SHA y copia el ID numérico de la URL de la ejecución en cola.
-4. Desde el equipo de administración, asigna ese ID a `RUN_ID` y el destino SSH de la VM a `HOST`. Envía la configuración de un solo uso por entrada estándar a través de una conexión privada autenticada.
-
-```bash
-gh api -X POST repos/Eduvent/challenge-devOps/actions/runners/generate-jitconfig \
-  -f name="reports-$RUN_ID" -F runner_group_id=1 \
-  -f 'labels[]=self-hosted' -f 'labels[]=linux' -f 'labels[]=x64' \
-  -f "labels[]=reports-qa-$RUN_ID" --jq .encoded_jit_config |
-  ssh "$HOST" 'cd /home/runner && read -r jit && sudo -u runner ./run.sh --jitconfig "$jit"'
+```mermaid
+flowchart TD
+    QA["Ramas feature y fix"] -->|QA| CI
+    MAIN["main"] -->|Producción simulada| CI
+    MAN["Ejecución manual"] -->|Versión nueva o anterior| CI
+    CI["Workflow reutilizable"] --> TEST["Validación, lint y tests"]
+    TEST --> IMG["Docker y GHCR · vN"]
+    IMG --> RENDER["Skaffold y validación del manifiesto"]
+    subgraph KIND["kind temporal"]
+        WEB["Traefik e Ingress"] --> SVC["Service · puerto 80"]
+        SVC --> API["API · puerto 3000"]
+        API --> DB["MongoDB con PVC"]
+    end
+    RENDER -->|Despliegue| KIND
+    KIND --> CHECK["Rollout y pruebas HTTP"]
+    CI -. Resultado .-> SLACK["Slack opcional"]
 ```
 
-5. Comprueba los resultados en Actions y que el runner desapareció de **Settings → Actions → Runners**. Elimina VM, disco y red temporal incluso si falla el job. En el laboratorio se usa SSH mediante IAP y borrado automático de la VM a los 30 minutos como respaldo.
+### Guía de revisión
 
-En un repositorio público, la etiqueta dirige el trabajo y no constituye una barrera de seguridad. Evita registrar equipos personales o aceptar código de PR externos en esta VM.
+| Qué revisar | Implementación y evidencia |
+| --- | --- |
+| 1 · Docker | [Arranque rápido con Compose](#entorno-local-con-docker-compose) y [Dockerfile](Dockerfile) |
+| 2 · Kubernetes | [Configuración local](#configuración-local-de-kubernetes), [persistencia](#mongodb-en-kind) y [sondas](#desplegar-la-api-en-kind) |
+| 3–6 · CI/CD y versiones | [Flujo y disparadores](#del-commit-al-despliegue) · [QA #14](https://github.com/Eduvent/challenge-devOps/actions/runs/52454554749) · [Producción #15](https://github.com/Eduvent/challenge-devOps/actions/runs/52455043392) · [Historial de Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml) |
+| 7–9 · Operación | [Rollback](#rollback), [despliegue en Bash](scripts/deploy.sh) y [diagnóstico de pods, logs y eventos](scripts/diagnose.sh) |
+| Troubleshooting | [Cuatro causas y correcciones](#diagnóstico-de-broken-deployment) y [prueba del Service](#verificación-final-del-ejercicio) |
+| Disponibilidad y aislamiento | [Ingress, HPA, PDB y NetworkPolicy](#disponibilidad-acceso-y-límites-del-laboratorio) |
+| Automatización adicional | [Avisos de Slack](#avisos-opcionales-de-despliegue-en-slack) y [QA en runner self-hosted](#qa-manual-en-un-runner-self-hosted) |
+| Observabilidad | [Dashboard de Grafana y alertas de Prometheus](#observabilidad-con-prometheus-y-grafana) |
+| Google Cloud | [Artifact Registry, GKE y Cloud Storage](#evidencia-del-despliegue-en-google-cloud) |
 
-
-### Reproducir QA y producción simulada
-
-Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
-
-```bash
-export CLUSTER=reports-ci
-kind create cluster --name "$CLUSTER" --wait 150s
-docker build -t reports-api:v1 .
-scripts/test-render.sh
-scripts/metrics.sh
-scripts/deploy.sh qa reports-api reports-api:v1
-scripts/smoke.sh qa
-scripts/ingress.sh qa
-kubectl -n reports-qa get pods,hpa,pdb,networkpolicy,ingress
-```
-
-Para el otro ambiente, repite los últimos cuatro comandos con `production` y el namespace `reports-production`. Para inspeccionar un fallo, ejecuta `scripts/diagnose.sh qa`. Si el HPA muestra métricas desconocidas al arrancar, revisa `kubectl top nodes`, `kubectl top pods -n reports-qa` y `kubectl describe hpa -n reports-qa`. Al terminar, `kind delete cluster --name reports-ci` elimina el laboratorio y sus datos locales.
-
-### Rollback
-
-En Actions, abre **Reports pipeline → Run workflow**, elige `main`, el ambiente y una etiqueta existente del paquete, por ejemplo `v1`. Se descarga la imagen sin reconstruirla y se usan los manifiestos de la referencia seleccionada. Se verifica en un kind nuevo. Para recuperar también la configuración hay que restaurar su revisión en Git. Ninguna de estas operaciones restaura documentos eliminados.
-
-En el clúster local de QA, después de desplegar `v1`, probé una segunda imagen con una etiqueta de revisión diferente y recuperé la anterior en el mismo Deployment.
-
-```bash
-docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t reports-api:v2 .
-scripts/deploy.sh qa reports-api reports-api:v2
-scripts/smoke.sh qa
-kubectl -n reports-qa rollout history deployment/reports-api
-kubectl -n reports-qa rollout undo deployment/reports-api
-kubectl -n reports-qa rollout status deployment/reports-api --timeout=180s
-kubectl -n reports-qa get deploy reports-api -o jsonpath='{.spec.template.spec.containers[0].image}'
-scripts/smoke.sh qa
-```
-
-### Disponibilidad, acceso y límites del laboratorio
-
-- **Arranque.** Al iniciar todo a la vez, la API devolvió 503 y registró `Topology is closed` después de fallar su primera conexión. Un init container usa el driver de la propia imagen para esperar un ping de MongoDB. La sonda de arranque cubre fallos posteriores durante el inicio.
-- **Escalado.** El HPA mantiene entre 2 y 5 pods con objetivo del 70 % de la CPU solicitada. Skaffold recibe la plantilla sin `replicas` para conservar el escalado. El script fija dos réplicas solo al crear el Deployment. Metrics Server se instala en kind con una excepción de validación TLS para el kubelet de laboratorio. Fuera de kind usaría certificados confiables.
-- **Prueba de carga.** Ejecuta `scripts/load.sh` en QA y observa `kubectl -n reports-qa get hpa,pdb -w` desde otra terminal. Con seis clientes durante 75 segundos sobre `/health`, el HPA subió de dos a cinco réplicas y volvió a dos después de retirar la carga. La prueba mide el endpoint de vida, sin escrituras. El PDB mantuvo como mínimo una réplica ante desalojos voluntarios y permitió un desalojo con dos réplicas saludables. No cubre la caída del único nodo.
-- **Red.** La NetworkPolicy permite entrar a MongoDB por TCP 27017 solo desde pods del mismo namespace con la etiqueta de la API. Requiere un CNI que aplique políticas. Las etiquetas no sustituyen la autenticación de MongoDB. Traefik observa solo su namespace de laboratorio y procesa el Ingress sin clase. El test usa un túnel temporal a localhost en el puerto 18088, sin publicar la API en Internet.
-- **Contenedores.** La API y MongoDB se ejecutan sin root ni capacidades de Linux, sin tokens de Kubernetes y con seccomp del runtime. La raíz de la API es de solo lectura. Un volumen temporal en `/tmp` permite guardar reportes hasta reemplazar el pod. MongoDB conserva su PVC. Cada ambiente sigue usando una única instancia de base de datos.
+Las ejecuciones #14 y #15 muestran el mismo commit que la prueba self-hosted. Para probar el pipeline sin cuenta de nube, sigue la [guía de QA en kind](#reproducir-qa-y-producción-simulada). Los ejercicios locales de monitoreo y la prueba en GKE se ejecutan por separado.
 
 ### Entorno local con Docker Compose
 
-Desde la raíz del repositorio, con Docker Compose v2 y el puerto 3000 libre, ejecuta
+Con Docker Compose v2 y el puerto 3000 libre, ejecuta estos comandos desde la raíz del repositorio. Espera HTTP 200 en ambas consultas y 201 al crear el reporte.
 
 ```bash
 docker compose up --build --wait
@@ -320,7 +228,7 @@ La imagen `reports-api:v1` usa Node 24 y ejecuta el proceso como el usuario `nod
 | `docker compose start mongodb` | `/ready` volvió a 200 sin reiniciar la API. |
 | `docker run --rm reports-api:v1` sin URI | El proceso terminó antes de escuchar con `Falta la variable de entorno MONGODB_URI`. |
 
-El control de salud de Compose consulta `/ready` para que `--wait` espere a que la API pueda acceder a la base. Para diagnosticar un fallo, revisa `docker compose ps` y `docker compose logs --tail 50 reports-api mongodb`.
+Compose espera un ping exitoso de `mongosh` antes de iniciar la API (`condition: service_healthy`). Así se evita que una primera conexión prematura deje cerrado el cliente de MongoDB. A continuación, `--wait` espera a que la API responda en `/ready`. Para diagnosticar un fallo, revisa `docker compose ps` y `docker compose logs --tail 50 reports-api mongodb`.
 
 Para contrastar un reporte, reemplaza `ID` por el `id` del POST en ambos comandos.
 
@@ -330,6 +238,64 @@ docker compose exec mongodb mongosh reports --quiet --eval 'db.reports.findOne({
 ```
 
 La API escribe el JSON en el contenedor y luego inserta el documento con su ubicación en MongoDB. Si se reemplaza el contenedor de la API, se pierde el archivo. Esta configuración sirve para pruebas locales.
+
+### Del commit al despliegue
+
+[El workflow de entrada](.github/workflows/pipeline.yml) selecciona el ambiente y llama al [workflow reutilizable](.github/workflows/deploy.yml) con `service_name`, `environment` y una versión opcional. El destino es un clúster kind nuevo por ejecución, incluso para producción simulada. Al terminar se elimina el clúster. La imagen queda en GHCR y los manifiestos se guardan siete días en [Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml).
+
+| Evento | Ambiente | Imagen |
+| --- | --- | --- |
+| Push a `feature/**` o `fix/**` | QA | Nueva |
+| Push a `main` | Producción simulada | Nueva |
+| Run workflow desde `main` | QA o producción simulada | Nueva si se deja la versión vacía, existente si se indica una etiqueta |
+
+1. El job de validación rechaza ambientes distintos de `qa` y `production`, etiquetas inválidas y producción fuera de `main`. Reserva `mongodb`, `reports-router` y `wait-for-mongo` para evitar colisiones con la base, el controlador de Ingress y el contenedor de inicio. Ejecuta Node 24, `npm ci`, lint, pruebas y ShellCheck.
+2. El job de publicación prueba ambos renders y recibe permiso de escritura de paquetes. Usa `GITHUB_TOKEN` para publicar en `ghcr.io/<propietario>/reports-api:vN`. El número de ejecución del workflow de entrada es común a ambos ambientes. Fallos y reversiones pueden dejar huecos. Si una versión ya existe en un reintento, se comprueba el SHA de la imagen antes de reutilizarla. El resumen registra el commit y el digest. Para un 403, revisar los permisos de Actions y el acceso del repositorio al paquete.
+3. Se carga la imagen local del runner en kind. [render.sh](scripts/render.sh) adapta los nombres y el ambiente del laboratorio, y pasa a Skaffold el mapa de la imagen ya construida. Se crea el namespace y se valida el YAML resultante con `kubectl apply --dry-run=server --validate=strict` antes de aplicar ese mismo archivo. Los manifiestos de troubleshooting permanecen separados.
+4. [deploy.sh](scripts/deploy.sh) espera los rollouts y comprueba la imagen. [smoke.sh](scripts/smoke.sh) crea un cliente temporal, valida las tres rutas, el identificador, la ubicación y el ambiente del reporte, y comprueba el aislamiento de MongoDB. Cada prueba exitosa crea un reporte. [ingress.sh](scripts/ingress.sh) prueba el host válido y uno desconocido. Si una etapa falla, se recogen diagnósticos antes de eliminar el clúster.
+
+### Reproducir QA y producción simulada
+
+Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
+
+```bash
+export CLUSTER=reports-ci
+kind create cluster --name "$CLUSTER" --wait 150s
+docker build -t reports-api:v1 .
+scripts/test-render.sh
+scripts/metrics.sh
+scripts/deploy.sh qa reports-api reports-api:v1
+scripts/smoke.sh qa
+scripts/ingress.sh qa
+kubectl -n reports-qa get pods,hpa,pdb,networkpolicy,ingress
+```
+
+Para el otro ambiente, repite los últimos cuatro comandos con `production` y el namespace `reports-production`. Para inspeccionar un fallo de QA, ejecuta `scripts/diagnose.sh qa` antes de eliminar el clúster. Compara las réplicas disponibles y los EndpointSlices, busca errores de sondas en los eventos y revisa los logs actuales y los anteriores si hubo reinicios. Si el HPA muestra métricas desconocidas al arrancar, revisa `kubectl top nodes`, `kubectl top pods -n reports-qa` y `kubectl describe hpa -n reports-qa`. Al terminar, `kind delete cluster --name reports-ci` elimina el laboratorio y sus datos locales.
+
+### Rollback
+
+En Actions, abre **Reports pipeline → Run workflow**, elige `main`, el ambiente y una etiqueta existente del paquete, por ejemplo `v1`. Se descarga la imagen sin reconstruirla y se usan los manifiestos de la referencia seleccionada. Se verifica en un kind nuevo. Para recuperar también la configuración hay que restaurar su revisión en Git. Ninguna de estas operaciones restaura documentos eliminados.
+
+En el clúster local de QA, después de desplegar `v1`, probé una segunda imagen con una etiqueta de revisión diferente y recuperé la anterior en el mismo Deployment.
+
+```bash
+docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t reports-api:v2 .
+scripts/deploy.sh qa reports-api reports-api:v2
+scripts/smoke.sh qa
+kubectl -n reports-qa rollout history deployment/reports-api
+kubectl -n reports-qa rollout undo deployment/reports-api
+kubectl -n reports-qa rollout status deployment/reports-api --timeout=180s
+kubectl -n reports-qa get deploy reports-api -o jsonpath='{.spec.template.spec.containers[0].image}'
+scripts/smoke.sh qa
+```
+
+### Disponibilidad, acceso y límites del laboratorio
+
+- **Arranque.** Al iniciar todo a la vez, la API devolvió 503 y registró `Topology is closed` después de fallar su primera conexión. Un init container usa el driver de la propia imagen para esperar un ping de MongoDB. La sonda de arranque cubre fallos posteriores durante el inicio.
+- **Escalado.** El HPA mantiene entre 2 y 5 pods con objetivo del 70 % de la CPU solicitada. Skaffold recibe la plantilla sin `replicas` para conservar el escalado. El script fija dos réplicas solo al crear el Deployment. Metrics Server se instala en kind con una excepción de validación TLS para el kubelet de laboratorio. Fuera de kind usaría certificados confiables.
+- **Prueba de carga.** Con `CLUSTER=reports-ci`, ejecuta `scripts/load.sh` en QA. Observa el escalado con `kubectl --context kind-reports-ci -n reports-qa get hpa -w` y, en otra terminal, los desalojos permitidos con `kubectl --context kind-reports-ci -n reports-qa get pdb -w`. Con seis clientes durante 75 segundos sobre `/health`, el HPA subió de dos a cinco réplicas y volvió a dos después de retirar la carga. La prueba mide el endpoint de vida, sin escrituras. El PDB mantuvo como mínimo una réplica ante desalojos voluntarios y permitió un desalojo con dos réplicas saludables. No cubre la caída del único nodo.
+- **Red.** La NetworkPolicy permite entrar a MongoDB por TCP 27017 solo desde pods del mismo namespace con la etiqueta de la API. Requiere un CNI que aplique políticas. Las etiquetas no sustituyen la autenticación de MongoDB. Traefik observa solo su namespace de laboratorio y procesa el Ingress sin clase. El test usa un túnel temporal a localhost en el puerto 18088, sin publicar la API en Internet.
+- **Contenedores.** La API y MongoDB se ejecutan sin root ni capacidades de Linux, sin tokens de Kubernetes y con seccomp del runtime. La raíz de la API es de solo lectura. Un volumen temporal en `/tmp` permite guardar reportes hasta reemplazar el pod. MongoDB conserva su PVC. Cada ambiente sigue usando una única instancia de base de datos.
 
 ### Configuración local de Kubernetes
 
@@ -523,7 +489,9 @@ kubectl --context kind-kambista -n devops-test get endpointslices -l kubernetes.
 
 #### Verificación final del ejercicio
 
-Con la imagen `reports-api:v1` cargada en kind, estos comandos aplican los manifiestos corregidos y prueban el Service desde un pod temporal en el mismo namespace.
+Después de corregir los cuatro errores originales añadí el contenedor de inicio `wait-for-mongo` para reproducir el ejercicio desde cero. Al retrasar 10 segundos la creación de MongoDB, las dos réplicas esperaron en `Init` hasta que el ping tuvo éxito. Si el arranque se demora, revisa `kubectl --context kind-kambista -n devops-test logs deployment/reports-api -c wait-for-mongo`.
+
+Con la [imagen `reports-api:v1` cargada en kind](#desplegar-la-api-en-kind), aplica los manifiestos corregidos y prueba el Service desde un pod temporal en el mismo namespace.
 
 ```bash
 kubectl --context kind-kambista apply -f broken-deployment/00-namespace.yaml
@@ -540,3 +508,77 @@ fetch("http://reports-api/ready", {signal: AbortSignal.timeout(5000)})
 ```
 
 **Resultado observado.** MongoDB y ambas réplicas de la API quedaron en `1/1 Running`, con cero reinicios. El cliente obtuvo HTTP 200 y `{"status":"ready"}` a través del Service.
+
+### Avisos opcionales de despliegue en Slack
+
+El job `notify` espera a `check` y `release`. Si falla la validación y se omite el despliegue, informa del fallo de validación. En los demás casos usa el resultado de `release`. El aviso incluye servicio, ambiente, versión solicitada, resultado y enlace a Actions. Las cancelaciones quedan fuera. Las alertas locales de Prometheus se consultan por separado.
+
+1. Crea una aplicación en [Slack](https://api.slack.com/apps) dentro de un workspace de pruebas. Habilita [Incoming Webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), elige **Add New Webhook to Workspace** y autoriza el canal de destino.
+2. En tu fork, abre **Settings → Secrets and variables → Actions → New repository secret**. Guarda la URL como `SLACK_WEBHOOK_URL`. Evita incluirla en archivos, capturas o logs.
+3. En un canal de pruebas autorizado, ejecuta **Reports pipeline** desde una revisión que incluya esta integración. Selecciona QA y una versión publicada para comprobar el éxito. Para probar la ruta de error, usa `v0` en una ejecución manual de QA. La validación la rechaza antes de publicar una imagen y esa ejecución quedará marcada como fallida.
+
+Si falta el secreto, el script omite el envío. Si Slack falla, el job genera una advertencia y conserva el resultado del despliegue. El secreto solo se entrega al paso de notificación. Para probar el formato, los errores y la ausencia de secreto sin enviar mensajes, ejecuta `node --test test/notify-slack.test.js`.
+
+En `#deployments`, Reports CI avisó del [fallo controlado de QA #12](https://github.com/Eduvent/challenge-devOps/actions/runs/52452928742) al rechazar `v0` antes del despliegue. También confirmó [QA #11](https://github.com/Eduvent/challenge-devOps/actions/runs/52452915574) y [producción simulada #13](https://github.com/Eduvent/challenge-devOps/actions/runs/52453364727). Los avisos aparecen en orden de finalización.
+
+![Reports CI en Slack con un rechazo de versión y dos despliegues correctos](docs/slack.jpg)
+
+### QA manual en un runner self-hosted
+
+La [ejecución #1](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800) del commit [`9239ff6`](https://github.com/Eduvent/challenge-devOps/commit/9239ff659c312edd7161a87f8440f5c1b7f3ef24) terminó en **3 min 47 s** en una VM temporal de Compute Engine. En [Set up job](https://github.com/Eduvent/challenge-devOps/actions/runs/52455056800/job/162270119824) aparece el runner `reports-52455056800`. Los [metadatos públicos del job](https://api.github.com/repos/Eduvent/challenge-devOps/actions/jobs/162270119824) permiten comprobar el mismo nombre, la etiqueta `self-hosted` y el resultado `success`.
+
+![GitHub Actions muestra el runner reports-52455056800 en la VM reports-runner y las etapas de QA completadas](docs/self-hosted.jpg)
+
+La API respondió 200 en `/health` y `/ready`, y 201 en `POST /reports`. El job eliminó el clúster kind al terminar. Tras el desregistro automático del runner, retiré la VM, el disco y la red temporal.
+
+#### Repetir la prueba en una VM nueva
+
+El [workflow de QA](.github/workflows/self-hosted.yml) ejecuta lint, tests, build local, render con Skaffold, despliegue en kind y pruebas de API, Ingress, HPA y PDB. Usa `contents: read`. La imagen queda en la VM para evitar colisiones con las versiones de GHCR. El pipeline de push mantiene sus runners de GitHub y sus avisos de Slack.
+
+1. Revisa el commit de `main` y los workflows del fork. Solo el propietario de `Eduvent/challenge-devOps` puede iniciar este job desde `main`. En otro fork personal adapta la condición del repositorio en el workflow y usa ese mismo fork en `REPO` abajo.
+2. Prepara una VM Ubuntu 24.04 x64 nueva con Docker, sin cuenta de servicio ni acceso a redes de trabajo. Usa [prepare-runner.sh](scripts/prepare-runner.sh) como script de arranque con privilegios de root. Espera a ver `runner-ready`. El grupo Docker da control del host, por eso se descarta la VM completa.
+3. En Actions ejecuta **Reports QA on disposable runner** en `main`. Comprueba el SHA y copia el ID numérico de la URL de la ejecución en cola.
+4. Desde el equipo de administración, asigna ese ID a `RUN_ID` y el destino SSH de la VM a `HOST`. Envía la configuración de un solo uso por entrada estándar a través de una conexión privada autenticada.
+
+```bash
+REPO=Eduvent/challenge-devOps
+gh api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
+  -f name="reports-$RUN_ID" -F runner_group_id=1 \
+  -f 'labels[]=self-hosted' -f 'labels[]=linux' -f 'labels[]=x64' \
+  -f "labels[]=reports-qa-$RUN_ID" --jq .encoded_jit_config |
+  ssh "$HOST" 'cd /home/runner && read -r jit && sudo -u runner ./run.sh --jitconfig "$jit"'
+```
+
+5. Comprueba los resultados en Actions y que el runner desapareció de **Settings → Actions → Runners**. Elimina VM, disco y red temporal incluso si falla el job. En el laboratorio se usa SSH mediante IAP y borrado automático de la VM a los 30 minutos como respaldo.
+
+En un repositorio público, la etiqueta dirige el trabajo y no constituye una barrera de seguridad. Evita registrar equipos personales o aceptar código de PR externos en esta VM.
+
+### Observabilidad con Prometheus y Grafana
+
+Blackbox Exporter consulta `/ready` a través del Service cada cinco segundos. Durante una prueba de aislamiento del cliente, `probe_success` cayó a 0 mientras `up` permaneció en 1. Prometheus siguió recibiendo métricas y activó la alerta `ReportsNotReady`. Al retirar el bloqueo, la sonda volvió a recibir HTTP 200 y la alerta se resolvió.
+
+![Dashboard de Grafana con fallo y recuperación de la sonda y tiempos de espera de tres segundos](monitoring/dashboard.png)
+
+[Reproducir el ensayo, consultar las métricas y verificar las alertas](monitoring/README.md). El laboratorio funciona en kind, separado del pipeline y de GKE.
+
+### Evidencia del despliegue en Google Cloud
+
+Probé la API en GKE Autopilot en `us-central1` con una imagen privada de Artifact Registry. Las dos réplicas y MongoDB quedaron listas con cero reinicios. El volumen de MongoDB se vinculó a un disco de 1 GiB.
+
+`POST /reports` respondió **201**. [La prueba](scripts/verify-gke.sh) comparó la respuesta completa con el documento de MongoDB y comprobó que el JSON de Cloud Storage coincidía al excluir `location`, que se añade después de guardar el archivo.
+
+![GKE con tres pods listos, PVC vinculado, digest de la imagen v1 y metadatos del objeto JSON](gke/evidence.svg)
+
+*Salida de gcloud y kubectl antes de retirar el clúster. Se omitieron las columnas de red y los identificadores de infraestructura.*
+
+#### Capturas de la consola de Google Cloud
+
+**Artifact Registry.** La versión `v1` de `reports-api` muestra el prefijo `bc3c5dc8fbd3` del digest utilizado en GKE. El registro privado y GHCR tienen versiones independientes.
+
+![Artifact Registry muestra reports-api con etiqueta v1 y digest bc3c5dc8fbd3](gke/artifact-registry.jpg)
+
+**Cloud Storage.** El reporte `ff44889c-3ded-499d-adb8-c9da8ecc6893.json` ocupa 142 bytes. La consola abrevia el nombre y muestra la hora de Lima, equivalente a las 04:26:31 UTC del 29 de diciembre.
+
+![Cloud Storage muestra el objeto JSON de 142 bytes creado por la API](gke/cloud-storage.jpg)
+
+[Reproducir la prueba en GKE y retirar los recursos](gke/README.md). Este ensayo se ejecutó desde la CLI. Los despliegues automáticos en GitHub Actions siguen usando kind y GHCR.

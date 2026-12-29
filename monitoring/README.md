@@ -17,7 +17,7 @@ Abre [Grafana](http://127.0.0.1:13000/d/reports-ready/reports), [targets](http:/
 
 ## Interpretación
 
-La sonda resuelve `reports-api.reports-local.svc.cluster.local`, requiere HTTP 200 sin redirecciones y busca el estado ready en el cuerpo. La ruta ejecuta un ping a MongoDB. La sonda tiene 3 s de plazo y el scrape tiene 4 s. Una respuesta correcta acredita disponibilidad desde este cliente en ese instante. La prueba funcional de escritura sigue en [smoke.sh](../scripts/smoke.sh).
+La sonda resuelve `reports-api.reports-local.svc.cluster.local`, requiere HTTP 200 sin redirecciones y busca el estado ready en el cuerpo. La ruta ejecuta un ping a MongoDB. La sonda tiene 3 s de plazo y el scrape tiene 4 s. Una respuesta correcta acredita disponibilidad desde este cliente en ese instante. En `reports-local` prueba la escritura con [POST /reports a través del Service](../README.md#acceder-a-la-api-en-kind). En QA y producción simulada, [smoke.sh](../scripts/smoke.sh) automatiza esa comprobación.
 
 | PromQL | Pregunta |
 | --- | --- |
