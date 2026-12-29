@@ -28,7 +28,7 @@ spec:
             initialDelaySeconds: 5
           readinessProbe:
             httpGet:
-              path: /readiness
+              path: /ready
               port: 3000
             initialDelaySeconds: 5
           resources:

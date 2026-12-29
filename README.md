@@ -345,3 +345,32 @@ kubectl --context kind-kambista -n devops-test get pods
 ```
 
 **Comprobación.** El nuevo pod escuchó en el puerto 3000 en QA, sin reinicios. Desde el propio pod, `/health` y `/ready` devolvieron 200. El pod seguía en `0/1` y los eventos mostraban un 404 en la sonda de disponibilidad.
+
+#### 3. La sonda de disponibilidad consultaba una ruta inexistente
+
+**Síntoma.** La API seguía en ejecución, pero los pods de `v1` figuraban como `Running 0/1`. Los eventos de kubelet indicaban `Readiness probe failed: HTTP probe failed with statuscode: 404`.
+
+**Diagnóstico.** Comparé la sonda efectiva con las respuestas del mismo pod. Para reproducirlo, sustituye `POD_V1` por el nombre de un pod en ejecución.
+
+```bash
+kubectl --context kind-kambista -n devops-test get events --field-selector reason=Unhealthy
+kubectl --context kind-kambista -n devops-test get deployment reports-api -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet}'
+kubectl --context kind-kambista -n devops-test exec POD_V1 -- node -e '(async () => {
+  for (const path of ["/health", "/ready", "/readiness"]) {
+    console.log(path, (await fetch("http://127.0.0.1:3000" + path)).status)
+  }
+})()'
+```
+
+**Causa.** La sonda pedía `/readiness` (404). En `src/app.js`, la ruta que comprueba MongoDB es `/ready` (200). Usar `/health` también habría devuelto 200, pero habría dejado de comprobar la dependencia.
+
+**Corrección.** Cambié únicamente `readinessProbe.httpGet.path` a `/ready` en `broken-deployment/deployment.yaml`. El cambio en la plantilla del Deployment inició el reemplazo de los pods.
+
+```bash
+kubectl --context kind-kambista apply -f broken-deployment/deployment.yaml
+kubectl --context kind-kambista -n devops-test rollout status deployment/reports-api --timeout=120s
+kubectl --context kind-kambista -n devops-test get pods -o wide
+kubectl --context kind-kambista -n devops-test get endpointslices -l kubernetes.io/service-name=reports-api -o 'custom-columns=READY:.endpoints[*].conditions.ready,PORT:.ports[*].port'
+```
+
+**Comprobación.** Las dos réplicas y MongoDB quedaron en `1/1`. Desde otro pod, ambas IP de la API respondieron 200 en el puerto 3000. La petición al Service todavía devolvía `ECONNREFUSED`.
