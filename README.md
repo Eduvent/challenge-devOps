@@ -245,3 +245,37 @@ Al arrancar, la API dispone de unos dos minutos para responder en `/ready` antes
 El Deployment pide dos réplicas. Durante una actualización puede crear una adicional y espera cinco segundos de disponibilidad continua antes de retirar una anterior. El gancho `preStop` da cinco segundos para propagar la retirada del pod antes de que Node reciba SIGTERM y cierre el servidor. Ambas réplicas dependen del mismo nodo de kind.
 
 Probé el reemplazo con `kubectl --context kind-kambista -n reports-local rollout restart deployment/reports-api`. El ReplicaSet anterior bajó a cero y el nuevo terminó con dos pods. Observé dos réplicas disponibles en cada muestra. Antes y después del reinicio, ambas rutas devolvieron HTTP 200 dentro de cada pod. Esta prueba no mide peticiones en tránsito.
+
+### Acceder a la API en kind
+
+El Service ClusterIP ofrece una dirección interna estable. Selecciona los pods con `app: reports-api` y dirige el puerto 80 al puerto `http` del contenedor (3000). Comprueba que los EndpointSlices muestren las dos réplicas listas.
+
+```bash
+kubectl --context kind-kambista apply -f k8s/api-service.yaml
+kubectl --context kind-kambista -n reports-local get endpointslices -l kubernetes.io/service-name=reports-api -o wide
+```
+
+Desde un pod temporal del mismo namespace, prueba el DNS y el acceso por el Service. La imagen local ya contiene Node.js.
+
+```bash
+kubectl --context kind-kambista -n reports-local run service-check-$$ \
+  --image=reports-api:v1 --image-pull-policy=Never --restart=Never --rm -i \
+  --command -- node -e 'fetch("http://reports-api/ready", {signal: AbortSignal.timeout(6000)})
+    .then(async r => { console.log(r.status, await r.text()); if (r.status !== 200) process.exitCode = 1 })'
+```
+
+Para probar desde tu equipo, deja abierto el túnel en una terminal. El comando elige un pod del Service y reenvía el tráfico directamente a ese pod. Ciérralo con Ctrl+C.
+
+```bash
+kubectl --context kind-kambista -n reports-local port-forward --address 127.0.0.1 svc/reports-api 18080:80
+```
+
+En otra terminal, el último comando crea un reporte.
+
+```bash
+curl -i http://127.0.0.1:18080/health
+curl -i http://127.0.0.1:18080/ready
+curl -i -H 'Content-Type: application/json' -d '{"title":"Prueba Service","description":"Prueba local"}' http://127.0.0.1:18080/reports
+```
+
+Desde el pod cliente obtuve 200, 200 y 201 en esas tres rutas. Localicé el ID del reporte con `kubectl --context kind-kambista -n reports-local logs -l app=reports-api --prefix --tail=50`. El JSON de la réplica que atendió la petición coincidió con los datos del reporte. La respuesta y el documento de MongoDB incluían además `location`. Si se reemplaza esa réplica, la ruta local puede dejar de existir aunque el documento siga en MongoDB.
