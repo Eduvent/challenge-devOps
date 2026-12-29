@@ -1,6 +1,9 @@
 name: Deploy to ephemeral kind
 on:
   workflow_call:
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: false
     inputs:
       service_name:
         required: true
@@ -95,3 +98,20 @@ jobs:
       - name: Remove temporary cluster
         if: always()
         run: kind delete cluster --name "$CLUSTER"
+  notify:
+    needs: [check, release]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Notify Slack of deployment result
+        env:
+          RESULT: ${{ needs.check.result == 'success' && needs.release.result || needs.check.result }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node scripts/notify-slack.js

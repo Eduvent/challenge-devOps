@@ -19,6 +19,8 @@ permissions:
 jobs:
   deploy:
     uses: ./.github/workflows/deploy.yml
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
     with:
       service_name: reports-api
       environment: ${{ inputs.environment || (github.ref == 'refs/heads/main' && 'production' || 'qa') }}
