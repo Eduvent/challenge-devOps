@@ -64,10 +64,18 @@ jobs:
           scripts/image.sh
       - name: Create cluster
         run: kind create cluster --name "$CLUSTER" --wait 150s
+      - name: Enable CPU metrics in kind
+        run: scripts/metrics.sh
       - name: Render, validate and deploy
         run: scripts/deploy.sh "$TARGET" "$SERVICE" "$IMAGE"
       - name: Check service and report creation
         run: scripts/smoke.sh "$TARGET" "$SERVICE"
+      - name: Verify ingress, autoscaling and disruption budget
+        run: |
+          scripts/ingress.sh "$TARGET"
+          kubectl -n "reports-$TARGET" wait --for=condition=ScalingActive "hpa/$SERVICE" --timeout=120s
+          kubectl -n "reports-$TARGET" get hpa,pdb,networkpolicy
+          kubectl -n "reports-$TARGET" get pdb "$SERVICE" -o json | jq -e '.status.disruptionsAllowed >= 1'
       - name: Collect diagnostics
         if: failure()
         run: |
