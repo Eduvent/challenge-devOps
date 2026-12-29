@@ -374,3 +374,37 @@ kubectl --context kind-kambista -n devops-test get endpointslices -l kubernetes.
 ```
 
 **Comprobación.** Las dos réplicas y MongoDB quedaron en `1/1`. Desde otro pod, ambas IP de la API respondieron 200 en el puerto 3000. La petición al Service todavía devolvía `ECONNREFUSED`.
+
+#### 4. El Service enviaba las conexiones al puerto equivocado
+
+**Síntoma.** Desde un cliente en `devops-test`, la petición a `http://reports-api/ready` resolvía el nombre del Service pero fallaba con `ECONNREFUSED`. Desde ese mismo cliente, las dos IP de los pods respondían 200 en el puerto 3000. Al probar una de ellas en el 8080, la conexión fue rechazada.
+
+**Diagnóstico.** Comparé las IP de los pods con los destinos y el puerto de los EndpointSlices.
+
+```bash
+kubectl --context kind-kambista -n devops-test get pods -o wide
+kubectl --context kind-kambista -n devops-test describe service reports-api
+kubectl --context kind-kambista -n devops-test get endpointslices -l kubernetes.io/service-name=reports-api -o wide
+```
+
+**Causa y corrección.** El selector `app: reports-api` encontraba ambas réplicas listas, pero `targetPort: 8080` dirigía el tráfico a un puerto sin servidor HTTP. Cambié `targetPort` a `3000` en `broken-deployment/service.yaml` y conservé el puerto 80 para los clientes. Apliqué el Service con `kubectl --context kind-kambista apply -f broken-deployment/service.yaml`. Los destinos pasaron al puerto 3000 sin reemplazar los pods.
+
+#### Verificación final del ejercicio
+
+Con la imagen `reports-api:v1` cargada en kind, estos comandos aplican los manifiestos corregidos y prueban el Service desde un pod temporal en el mismo namespace.
+
+```bash
+kubectl --context kind-kambista apply -f broken-deployment/00-namespace.yaml
+kubectl --context kind-kambista apply -f broken-deployment/
+kubectl --context kind-kambista -n devops-test rollout status deployment/reports-api --timeout=120s
+kubectl --context kind-kambista -n devops-test wait --for=condition=Ready pods --all --timeout=60s
+kubectl --context kind-kambista -n devops-test run check-ready-$$ --image=reports-api:v1 --image-pull-policy=Never --restart=Never --rm -i --command -- node -e '
+fetch("http://reports-api/ready", {signal: AbortSignal.timeout(5000)})
+  .then(async r => {
+    const body = await r.json()
+    console.log(r.url, r.status, body)
+    if (r.status !== 200 || body.status !== "ready") process.exitCode = 1
+  }).catch(err => { console.error(err); process.exitCode = 1 })'
+```
+
+**Resultado observado.** MongoDB y ambas réplicas de la API quedaron en `1/1 Running`, con cero reinicios. El cliente obtuvo HTTP 200 y `{"status":"ready"}` a través del Service.
