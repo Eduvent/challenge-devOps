@@ -19,8 +19,24 @@ spec:
       labels:
         app: reports-api
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
       initContainers:
         - name: wait-for-mongo
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: reports-api:v1
           imagePullPolicy: IfNotPresent
           envFrom:
@@ -39,6 +55,14 @@ spec:
             limits: {cpu: 500m, memory: 128Mi}
       containers:
         - name: reports-api
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           image: reports-api:v1
           imagePullPolicy: IfNotPresent
           resources:
