@@ -170,7 +170,17 @@ Probé la API en GKE Autopilot en `us-central1` con una imagen privada de Artifa
 
 ![GKE con tres pods listos, PVC vinculado, digest de la imagen v1 y metadatos del objeto JSON](gke/evidence.svg)
 
-*Salida de gcloud y kubectl del laboratorio, formateada para lectura y con columnas de red e identificadores de infraestructura omitidos. El estado corresponde a la prueba previa al retiro del clúster.*
+*Salida de gcloud y kubectl antes de retirar el clúster. Se omitieron las columnas de red y los identificadores de infraestructura.*
+
+#### Capturas de la consola de Google Cloud
+
+**Artifact Registry.** La versión `v1` de `reports-api` muestra el prefijo `bc3c5dc8fbd3` del digest utilizado en GKE. El registro privado y GHCR tienen versiones independientes.
+
+![Artifact Registry muestra reports-api con etiqueta v1 y digest bc3c5dc8fbd3](gke/artifact-registry.jpg)
+
+**Cloud Storage.** El reporte `ff44889c-3ded-499d-adb8-c9da8ecc6893.json` ocupa 142 bytes. La consola abrevia el nombre y muestra la hora de Lima, equivalente a las 04:26:31 UTC del 29 de diciembre.
+
+![Cloud Storage muestra el objeto JSON de 142 bytes creado por la API](gke/cloud-storage.jpg)
 
 [Reproducir la prueba en GKE y retirar los recursos](gke/README.md). Este ensayo se ejecutó desde la CLI. Los despliegues automáticos en GitHub Actions siguen usando kind y GHCR.
 
