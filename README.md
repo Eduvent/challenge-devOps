@@ -246,6 +246,19 @@ El Deployment pide dos réplicas. Durante una actualización puede crear una adi
 
 Probé el reemplazo con `kubectl --context kind-kambista -n reports-local rollout restart deployment/reports-api`. El ReplicaSet anterior bajó a cero y el nuevo terminó con dos pods. Observé dos réplicas disponibles en cada muestra. Antes y después del reinicio, ambas rutas devolvieron HTTP 200 dentro de cada pod. Esta prueba no mide peticiones en tránsito.
 
+### CPU y memoria en el laboratorio
+
+| Contenedor | CPU solicitada | Límite de CPU | Memoria solicitada | Límite de memoria |
+| --- | ---: | ---: | ---: | ---: |
+| API, por réplica | 50m | 500m | 128Mi | 256Mi |
+| MongoDB | 150m | 1 | 256Mi | 768Mi |
+
+En dos muestras del kubelet sin carga de clientes observé entre 3 y 4 milésimas de CPU y 38–40 MiB de memoria activa por réplica de la API. MongoDB usaba unos 53m y 128 MiB. Elegí solicitudes superiores a esa referencia y dejé margen para el arranque, las consultas y la sonda de MongoDB que ejecuta `mongosh`. Los tres pods quedan en la clase `Burstable`.
+
+Las dos réplicas y MongoDB solicitan en conjunto 250m y 512Mi. Para una tercera réplica durante el despliegue hay que prever otros 50m y 128Mi, además de los componentes del clúster. Comprueba los valores efectivos con `kubectl --context kind-kambista -n reports-local describe pods`.
+
+Tras aplicar los recursos, un cliente temporal hizo 20 rondas de cinco peticiones concurrentes al Service. Las 50 consultas a `/health` y las 50 a `/ready` devolvieron 200. Para dimensionar producción habría que medir también la latencia, la CPU y los picos de memoria con escrituras sostenidas en `/reports`.
+
 ### Acceder a la API en kind
 
 El Service ClusterIP ofrece una dirección interna estable. Selecciona los pods con `app: reports-api` y dirige el puerto 80 al puerto `http` del contenedor (3000). Comprueba que los EndpointSlices muestren las dos réplicas listas.
