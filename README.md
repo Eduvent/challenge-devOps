@@ -184,6 +184,14 @@ Probé la API en GKE Autopilot en `us-central1` con una imagen privada de Artifa
 
 [Reproducir la prueba en GKE y retirar los recursos](gke/README.md). Este ensayo se ejecutó desde la CLI. Los despliegues automáticos en GitHub Actions siguen usando kind y GHCR.
 
+### Observabilidad con Prometheus y Grafana
+
+Blackbox Exporter consulta `/ready` a través del Service cada cinco segundos. Durante una prueba de aislamiento del cliente, `probe_success` cayó a 0 mientras `up` permaneció en 1. Prometheus siguió recibiendo métricas y activó la alerta `ReportsNotReady`. Al retirar el bloqueo, la sonda volvió a recibir HTTP 200 y la alerta se resolvió.
+
+![Dashboard de Grafana con fallo y recuperación de la sonda y tiempos de espera de tres segundos](monitoring/dashboard.png)
+
+[Reproducir el ensayo, consultar las métricas y verificar las alertas](monitoring/README.md). El laboratorio funciona en kind, separado del pipeline y de GKE.
+
 ### Del commit al despliegue
 
 La API original se conserva. [El workflow de entrada](.github/workflows/pipeline.yml) selecciona el ambiente y llama al [workflow reutilizable](.github/workflows/deploy.yml) con `service_name`, `environment` y una versión opcional. El destino es un clúster kind nuevo por ejecución, incluso para producción simulada. Al terminar se elimina el clúster. La imagen queda en GHCR y los manifiestos se guardan siete días en [Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml).
