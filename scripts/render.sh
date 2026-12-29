@@ -20,5 +20,5 @@ done
 sed '/^  replicas:/d' "$out/input/api-deployment.yaml" > "$out/api.yaml"
 mv "$out/api.yaml" "$out/input/api-deployment.yaml"
 printf '{"builds":[{"imageName":"reports-api","tag":"%s"}]}\n' "$image" > "$out/images.json"
-skaffold render --offline --build-artifacts="$out/images.json" --output="$out/rendered.yaml"
+skaffold render --offline --digest-source=tag --build-artifacts="$out/images.json" --output="$out/rendered.yaml"
 grep -Fq "image: $image" "$out/rendered.yaml" || { echo "Imagen no resuelta" >&2; exit 1; }
