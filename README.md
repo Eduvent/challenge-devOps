@@ -221,6 +221,28 @@ En `#deployments`, Reports CI avisó del [fallo controlado de QA #12](https://gi
 
 ![Reports CI en Slack con un rechazo de versión y dos despliegues correctos](docs/slack.jpg)
 
+### QA manual en un runner self-hosted
+
+El [workflow de QA](.github/workflows/self-hosted.yml) ejecuta lint, tests, build local, render con Skaffold, despliegue en kind y pruebas de API, Ingress, HPA y PDB. Usa `contents: read`. La imagen queda en la VM para evitar colisiones con las versiones de GHCR. El pipeline de push mantiene sus runners de GitHub y sus avisos de Slack.
+
+1. Revisa el commit de `main` y los workflows del fork. Solo el propietario de `Eduvent/challenge-devOps` puede iniciar este job desde `main`. En otro fork adapta la condición del repositorio.
+2. Prepara una VM Ubuntu 24.04 x64 nueva con Docker, sin cuenta de servicio ni acceso a redes de trabajo. Usa [prepare-runner.sh](scripts/prepare-runner.sh) como script de arranque con privilegios de root. Espera a ver `runner-ready`. El grupo Docker da control del host, por eso se descarta la VM completa.
+3. En Actions ejecuta **Reports QA on disposable runner** en `main`. Comprueba el SHA y copia el ID numérico de la URL de la ejecución en cola.
+4. Desde el equipo de administración, asigna ese ID a `RUN_ID` y el destino SSH de la VM a `HOST`. Envía la configuración de un solo uso por entrada estándar a través de una conexión privada autenticada.
+
+```bash
+gh api -X POST repos/Eduvent/challenge-devOps/actions/runners/generate-jitconfig \
+  -f name="reports-$RUN_ID" -F runner_group_id=1 \
+  -f 'labels[]=self-hosted' -f 'labels[]=linux' -f 'labels[]=x64' \
+  -f "labels[]=reports-qa-$RUN_ID" --jq .encoded_jit_config |
+  ssh "$HOST" 'cd /home/runner && read -r jit && sudo -u runner ./run.sh --jitconfig "$jit"'
+```
+
+5. Comprueba los resultados en Actions y que el runner desapareció de **Settings → Actions → Runners**. Elimina VM, disco y red temporal incluso si falla el job. En el laboratorio se usa SSH mediante IAP y borrado automático de la VM a los 30 minutos como respaldo.
+
+En un repositorio público, la etiqueta dirige el trabajo y no constituye una barrera de seguridad. Evita registrar equipos personales o aceptar código de PR externos en esta VM.
+
+
 ### Reproducir QA y producción simulada
 
 Requisitos locales probados: Bash, Docker, Node 24, kind 0.33.0, kubectl, Skaffold 2.26.0, curl, jq y shasum. Desde la raíz, con Docker iniciado, usa un clúster dedicado. Si ya existe, reutiliza su contexto. `CLUSTER` es el nombre de kind sin el prefijo `kind-`. Ejecuta los despliegues uno a la vez porque comparten `.artifacts/`.
