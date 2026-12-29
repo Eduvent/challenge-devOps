@@ -19,6 +19,24 @@ spec:
       labels:
         app: reports-api
     spec:
+      initContainers:
+        - name: wait-for-mongo
+          image: reports-api:v1
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: reports-api
+          command: ["node", "-e"]
+          args:
+            - |
+              const { MongoClient } = require("mongodb");
+              const client = new MongoClient(process.env.MONGODB_URI, {serverSelectionTimeoutMS: 30000});
+              client.db().command({ping: 1})
+                .catch(() => { console.error("MongoDB aún no responde"); process.exitCode = 1; })
+                .finally(() => client.close());
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 128Mi}
       containers:
         - name: reports-api
           image: reports-api:v1
