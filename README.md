@@ -162,6 +162,18 @@ Para cualquier duda o consulta, contacta a talentohumano@kambista.com.
 
 ## Mi solución
 
+### Evidencia del despliegue en Google Cloud
+
+Probé la API en GKE Autopilot en `us-central1` con una imagen privada de Artifact Registry. Las dos réplicas y MongoDB quedaron listas con cero reinicios. El volumen de MongoDB se vinculó a un disco de 1 GiB.
+
+`POST /reports` respondió **201**. [La prueba](scripts/verify-gke.sh) comparó la respuesta completa con el documento de MongoDB y comprobó que el JSON de Cloud Storage coincidía al excluir `location`, que se añade después de guardar el archivo.
+
+![GKE con tres pods listos, PVC vinculado, digest de la imagen v1 y metadatos del objeto JSON](gke/evidence.svg)
+
+*Salida de gcloud y kubectl del laboratorio, formateada para lectura y con columnas de red e identificadores de infraestructura omitidos. El estado corresponde a la prueba previa al retiro del clúster.*
+
+[Reproducir la prueba en GKE y retirar los recursos](gke/README.md). Este ensayo se ejecutó desde la CLI. Los despliegues automáticos en GitHub Actions siguen usando kind y GHCR.
+
 ### Del commit al despliegue
 
 La API original se conserva. [El workflow de entrada](.github/workflows/pipeline.yml) selecciona el ambiente y llama al [workflow reutilizable](.github/workflows/deploy.yml) con `service_name`, `environment` y una versión opcional. El destino es un clúster kind nuevo por ejecución, incluso para producción simulada. Al terminar se elimina el clúster. La imagen queda en GHCR y los manifiestos se guardan siete días en [Actions](https://github.com/Eduvent/challenge-devOps/actions/workflows/pipeline.yml).
