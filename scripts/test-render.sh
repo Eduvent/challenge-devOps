@@ -11,6 +11,7 @@ reject() {
 reject staging reports-api v1
 reject qa mongodb v1
 reject qa reports-router v1
+reject qa wait-for-mongo v1
 reject qa ../app v1
 reject production reports-api latest
 reject production reports-api v0
